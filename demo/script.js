@@ -1,3 +1,11 @@
+// 被別的網站用 iframe 嵌入時(可能是點擊劫持),整頁不顯示,這支程式也不往下跑:登入按鈕、讀取與建立
+// 場次都不會出現。GitHub Pages 不能設 X-Frame-Options 或 CSP frame-ancestors 標頭,<meta> 的 CSP 也
+// 不支援 frame-ancestors,只能在這裡擋。
+if (window.top !== window.self) {
+  document.documentElement.style.display = "none";
+  throw new Error("This page cannot be embedded in another page");
+}
+
 // ===== Demo 版本專用的前端。=====
 //
 // 跟正式版 (../script.js) 的差異,只有這些:
@@ -128,16 +136,6 @@ function handleCredentialResponse(response) {
   syncTopBar(); // 在第二、三頁重新登入後,把登入列收回去
 }
 
-function logPromptNotification(notification) {
-  if (notification.isNotDisplayed()) {
-    console.warn("[GIS] silent sign-in not displayed:", notification.getNotDisplayedReason());
-  } else if (notification.isSkippedMoment()) {
-    console.warn("[GIS] silent sign-in skipped:", notification.getSkippedReason());
-  } else if (notification.isDismissedMoment()) {
-    console.warn("[GIS] silent sign-in dismissed:", notification.getDismissedReason());
-  }
-}
-
 function initGoogleSignIn() {
   google.accounts.id.initialize({
     client_id: GOOGLE_CLIENT_ID,
@@ -150,7 +148,7 @@ function initGoogleSignIn() {
     shape: "pill",
     text: "signin",
   });
-  google.accounts.id.prompt(logPromptNotification);
+  google.accounts.id.prompt();
 }
 
 initGoogleSignIn();
@@ -158,7 +156,7 @@ initGoogleSignIn();
 // ID Token 大約 1 小時過期,跟正式版一樣每 45 分鐘靜默續期一次。
 setInterval(() => {
   if (currentIdToken) {
-    google.accounts.id.prompt(logPromptNotification);
+    google.accounts.id.prompt();
   }
 }, 45 * 60 * 1000);
 

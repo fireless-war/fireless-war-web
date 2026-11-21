@@ -1,3 +1,11 @@
+// 被別的網站用 iframe 嵌入時(可能是點擊劫持),整頁不顯示,這支程式也不往下跑:登入按鈕、讀取與建立
+// 場次都不會出現。GitHub Pages 不能設 X-Frame-Options 或 CSP frame-ancestors 標頭,<meta> 的 CSP 也
+// 不支援 frame-ancestors,只能在這裡擋。
+if (window.top !== window.self) {
+  document.documentElement.style.display = "none";
+  throw new Error("此頁面不能嵌入其他網頁");
+}
+
 const SERVICE_BASE = "https://router-backend-3hl2.onrender.com";
 const API_BASE = `${SERVICE_BASE}/fireless-war`;
 
@@ -163,21 +171,6 @@ function handleCredentialResponse(response) {
   checkAuthStatus();
 }
 
-// 除錯用:google.accounts.id.prompt() 預設失敗時完全不會有任何畫面或錯誤訊息,
-// 只能靠這個 notification callback 才知道它到底有沒有跑、為什麼沒跑。
-// 診斷完問題後這段可以整個移除。
-function logPromptNotification(notification) {
-  if (notification.isNotDisplayed()) {
-    console.warn("[GIS] 靜默登入完全沒有顯示，原因:", notification.getNotDisplayedReason());
-  } else if (notification.isSkippedMoment()) {
-    console.warn("[GIS] 靜默登入被跳過，原因:", notification.getSkippedReason());
-  } else if (notification.isDismissedMoment()) {
-    console.warn("[GIS] 靜默登入被關閉，原因:", notification.getDismissedReason());
-  } else {
-    console.log("[GIS] 靜默登入 moment 正常進行中");
-  }
-}
-
 function initGoogleSignIn() {
   google.accounts.id.initialize({
     client_id: GOOGLE_CLIENT_ID,
@@ -192,7 +185,7 @@ function initGoogleSignIn() {
   });
   // 瀏覽器如果還留著 Google 的登入狀態,嘗試靜默登入,
   // 不需要使用者手動點——這是「重新整理就能解決,不用重新登入」的關鍵。
-  google.accounts.id.prompt(logPromptNotification);
+  google.accounts.id.prompt();
 }
 
 initGoogleSignIn();
@@ -201,7 +194,7 @@ initGoogleSignIn();
 // 每 45 分鐘嘗試一次靜默重新登入,盡量不要讓使用者玩到一半突然被登出。
 setInterval(() => {
   if (currentIdToken) {
-    google.accounts.id.prompt(logPromptNotification);
+    google.accounts.id.prompt();
   }
 }, 45 * 60 * 1000);
 
