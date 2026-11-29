@@ -8,7 +8,7 @@
 
 透過 GitHub Pages 從本 repo 根目錄部署。
 
-技術細節、架構決策見 [`fireless-war`](https://github.com/beethoreven/fireless-war#專案報告) 裡完整的專案報告。
+這是什麼、為什麼這樣設計,見 [`fireless-war`](https://github.com/beethoreven/fireless-war#專案報告) 的專案報告;從零架設的步驟(前端、後端與 Google 的設定互相引用,所以寫在一起)見同一份文件的[上線 SOP](https://github.com/beethoreven/fireless-war#上線-sop)。
 
 ---
 
@@ -20,4 +20,4 @@ Pairs with the backend API: [`router-backend`](https://github.com/beethoreven/ro
 
 Deployed via GitHub Pages from this repo's root.
 
-For technical details and architecture decisions, see the full project report in [`fireless-war`](https://github.com/beethoreven/fireless-war#project-report).
+For what this is and why it is designed this way, see the project report in [`fireless-war`](https://github.com/beethoreven/fireless-war#project-report); for setting it up from scratch (the frontend, the backend and Google's settings refer to each other, so the steps are written together), see the [Setup Guide](https://github.com/beethoreven/fireless-war#setup-guide) in the same document.
