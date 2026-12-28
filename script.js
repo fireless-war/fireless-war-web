@@ -9,6 +9,17 @@ if (window.top !== window.self) {
 const SERVICE_BASE = "https://router-backend-3hl2.onrender.com";
 const API_BASE = `${SERVICE_BASE}/fireless-war`;
 
+// 後端一直沒有回應時最多等這麼久,不然畫面會停在轉圈,只能重新整理。後端睡著時要幾十秒才醒,
+// 建立場次本身最久也要 45 秒,所以不能設得太短。
+const REQUEST_TIMEOUT_MS = 90 * 1000;
+
+function fetchApi(path, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  return fetch(`${API_BASE}${path}`, { ...options, headers: authHeaders(), signal: controller.signal })
+    .finally(() => clearTimeout(timer));
+}
+
 // Render 免費方案閒置約 15 分鐘會休眠。只要這個分頁還開著,就每 5 分鐘打一次
 // 服務的 /health,確保遊戲進行中途不會被 Render 判定閒置——/health 是公開端點,
 // 不需要登入,也不碰資料庫。/health 不回 CORS 標頭,而這裡只需要請求送到、
@@ -38,6 +49,18 @@ const dialogNoBtn = document.getElementById("dialog-no");
 
 let toastTimer = null;
 
+// ===== 別人網站上的程式 =====
+// Google 登入與圖表各靠一支別人網站上的程式。載不進來(網路擋住、對方出狀況、內容跟雜湊不一樣)時
+// 說明清楚,並鎖住讀取,不要留下看起來正常、按了卻沒有反應的頁面。
+const canSignIn = Boolean(window.google?.accounts?.id);
+const canDrawCharts = Boolean(window.Chart && window.ChartDataLabels);
+if (!canSignIn || !canDrawCharts) {
+  const missing = [canSignIn ? "" : "Google 登入", canDrawCharts ? "" : "圖表"].filter(Boolean).join("與");
+  const loadFailedEl = document.getElementById("load-failed");
+  loadFailedEl.textContent = `${missing}的程式載不進來,請確認網路連線後重新整理`;
+  loadFailedEl.hidden = false;
+}
+
 // ===== Google 登入 =====
 
 const GOOGLE_CLIENT_ID = "665970888301-g3mjmlrba8aosq5j8jlkgqbukmp3u76p.apps.googleusercontent.com";
@@ -51,39 +74,59 @@ const btnSignOut = document.getElementById("btn-sign-out");
 
 let currentIdToken = null;
 let currentAuthorized = false;
-let recordRequestInFlight = false; // 「讀取記錄表」的查詢/建立請求進行中
+let authCheckInFlight = false; // 正在等後端確認登入
+let accountRejected = false; // 登入了,但是不在白名單上
+let signOutCount = 0; // 登出過幾次;用來認出「送出之後已經登出」的回應
+let recordRequestText = ""; // 「讀取記錄表」的查詢/建立請求進行中,按鈕上寫的字;沒有就是空字串
 let onHomePage = true; // 進到第二頁之後就是 false,不會再回到首頁
 
 function authHeaders() {
   return currentIdToken ? { Authorization: `Bearer ${currentIdToken}` } : {};
 }
 
-function updateReadButtonLock() {
+function updateReadButton() {
   // 這裡鎖住的是「按鈕看起來能不能按」,真正擋掉未授權存取的是後端每支 API
   // 自己驗證 token——就算有人用 devtools 把 disabled 拔掉,後端一樣會擋。
   // 請求進行中也要鎖:登入確認(例如 45 分鐘續期)可能剛好在讀取途中完成,
   // 只看 currentAuthorized 的話會把讀取中的按鈕提早解鎖,讓同一個請求送出兩次。
-  btnReadRecord.disabled = recordRequestInFlight || !currentAuthorized;
+  btnReadRecord.disabled = Boolean(recordRequestText) || !currentAuthorized || !canDrawCharts;
+  // 後端睡著時,確認登入要等幾十秒,按鈕上寫著才知道不是沒反應。
+  const checking = authCheckInFlight && !currentAuthorized;
+  btnReadRecord.textContent = recordRequestText || (checking ? "確認登入中…" : "讀取記錄表");
 }
 
 // 登入列平常只在首頁出現;第二、三頁只有在「真的登出了」(token 被清掉)時才顯示,
 // 不然 token 失效後使用者看不到重新登入的按鈕,只能自己重新整理。
 // 「暫時驗不了」不會清 token,所以不會讓登入列在遊戲畫面上閃出來。
+// 登入了但不在白名單上時也要留著,不然沒有地方可以換帳號。
 function syncTopBar() {
-  topBarEl.hidden = !onHomePage && currentIdToken !== null;
+  topBarEl.hidden = !onHomePage && currentIdToken !== null && !accountRejected;
 }
 
 function showSignedOutUI() {
   currentIdToken = null;
   currentAuthorized = false;
+  accountRejected = false;
+  authCheckInFlight = false;
+  signOutCount += 1;
   // 登出時把重試排程收掉、退避時間歸零,下次登入是全新的一輪
   clearTimeout(authRetryTimer);
   authRetryDelayMs = AUTH_RETRY_BASE_MS;
   googleSigninBtnEl.hidden = false;
   accountSlotEl.hidden = true;
   accountDropdownEl.hidden = true;
-  updateReadButtonLock();
+  updateReadButton();
   syncTopBar();
+}
+
+const SIGN_IN_AGAIN = "登入已失效,請從右上角重新登入後再讀取";
+
+// 後端說這個請求的登入無效(過期,或被移出白名單):登出,讓登入按鈕出現。
+// 等回應期間如果已經換了新 token,這個 401 是舊 token 的,不要把新登入踢掉。
+function signInRejected(requestToken) {
+  if (currentIdToken === requestToken) {
+    showSignedOutUI();
+  }
 }
 
 function showSignedInUI(email) {
@@ -124,19 +167,23 @@ async function checkAuthStatus() {
   const checkedToken = currentIdToken;
   const isStale = () => currentIdToken !== checkedToken;
 
+  authCheckInFlight = true;
+  updateReadButton();
   let res;
   try {
-    res = await fetch(`${API_BASE}/auth/status`, { headers: authHeaders() });
+    res = await fetchApi("/auth/status");
   } catch (err) {
     if (isStale()) return;
     // 連線層級失敗:根本沒拿到後端的回應,無從判斷 token 有沒有效
+    authCheckInFlight = false;
     currentAuthorized = false;
-    updateReadButtonLock();
+    updateReadButton();
     scheduleAuthRetry();
     return;
   }
 
   if (isStale()) return;
+  authCheckInFlight = false;
 
   if (res.status === 401) {
     // 後端明確判定這個 token 無效/過期——只有這種情況才真的該登出
@@ -149,7 +196,7 @@ async function checkAuthStatus() {
     // 其他非 2xx(含後端的 503「目前無法驗證登入狀態」):後端有回應,
     // 但它自己也無法確認,同樣不能把使用者踢出登入狀態
     currentAuthorized = false;
-    updateReadButtonLock();
+    updateReadButton();
     scheduleAuthRetry();
     return;
   }
@@ -157,16 +204,19 @@ async function checkAuthStatus() {
   const data = await res.json().catch(() => ({}));
   if (isStale()) return;
   currentAuthorized = !!data.authorized;
+  accountRejected = !currentAuthorized;
   showSignedInUI(data.email);
+  syncTopBar();
   if (!currentAuthorized) {
     showToast("此帳號尚未獲得授權", "error");
   }
   authRetryDelayMs = AUTH_RETRY_BASE_MS; // 成功確認一次就把退避時間重設
-  updateReadButtonLock();
+  updateReadButton();
 }
 
 function handleCredentialResponse(response) {
   currentIdToken = response.credential;
+  accountRejected = false;
   syncTopBar(); // 在第二、三頁重新登入後,把登入列收回去
   checkAuthStatus();
 }
@@ -188,7 +238,7 @@ function initGoogleSignIn() {
   google.accounts.id.prompt();
 }
 
-initGoogleSignIn();
+if (canSignIn) initGoogleSignIn();
 
 // ID Token 大約 1 小時過期,但一場遊戲可能長達 6 小時,
 // 每 45 分鐘嘗試一次靜默重新登入,盡量不要讓使用者玩到一半突然被登出。
@@ -225,15 +275,15 @@ function showToast(message, type) {
   clearTimeout(toastTimer);
   toastEl.textContent = message;
   toastEl.className = "toast visible" + (type ? ` toast--${type}` : "");
+  // 字多的停留久一點,來得及看完
   toastTimer = setTimeout(() => {
     toastEl.classList.remove("visible");
-  }, 2800);
+  }, Math.max(2800, message.length * 150));
 }
 
 function setLoading(isLoading, loadingText = "讀取中…") {
-  recordRequestInFlight = isLoading;
-  updateReadButtonLock();
-  btnReadRecord.textContent = isLoading ? loadingText : "讀取記錄表";
+  recordRequestText = isLoading ? loadingText : "";
+  updateReadButton();
 }
 
 function populateTimeSelect(selectEl, max) {
@@ -416,6 +466,9 @@ function toDatetimeParam(dt) {
 
 function hideDialog() {
   dialogOverlay.classList.remove("visible");
+  // 淡出的那一瞬間鍵盤還按得到:先拿掉,同一個場次才不會建立兩次
+  dialogYesBtn.onclick = null;
+  dialogNoBtn.onclick = null;
 }
 
 function showNotFoundDialog(dt, datetimeParam) {
@@ -434,11 +487,10 @@ function showNotFoundDialog(dt, datetimeParam) {
 
 async function fetchRecord(dt, datetimeParam) {
   setLoading(true);
+  const [requestToken, signedOutBefore] = [currentIdToken, signOutCount];
   try {
-    const res = await fetch(
-      `${API_BASE}/record?datetime=${encodeURIComponent(datetimeParam)}`,
-      { headers: authHeaders() }
-    );
+    const res = await fetchApi(`/record?datetime=${encodeURIComponent(datetimeParam)}`);
+    if (signOutCount !== signedOutBefore) return; // 等回應的期間登出了,不能再帶進下一頁
 
     if (res.status === 200) {
       const data = await res.json();
@@ -446,7 +498,8 @@ async function fetchRecord(dt, datetimeParam) {
     } else if (res.status === 404) {
       showNotFoundDialog(dt, datetimeParam);
     } else if (res.status === 401) {
-      showToast("未登入或此帳號未獲授權", "error");
+      signInRejected(requestToken);
+      showToast(SIGN_IN_AGAIN, "error");
     } else {
       const data = await res.json().catch(() => ({}));
       showToast(data.error || "讀取時發生錯誤，請稍後再試", "error");
@@ -460,14 +513,24 @@ async function fetchRecord(dt, datetimeParam) {
 
 async function createRecord(datetimeParam) {
   setLoading(true, "創建中…");
+  const [requestToken, signedOutBefore] = [currentIdToken, signOutCount];
   try {
-    const res = await fetch(
-      `${API_BASE}/record?datetime=${encodeURIComponent(datetimeParam)}`,
-      { method: "POST", headers: authHeaders() }
-    );
+    const res = await fetchApi(`/record?datetime=${encodeURIComponent(datetimeParam)}`, { method: "POST" });
+    if (signOutCount !== signedOutBefore) return;
 
     if (res.status === 201) {
-      showToast("創建成功", "success");
+      const data = await res.json();
+      if (data.existing) {
+        // 別人剛好先建好了。只有建立的人是編輯者,所以不能說「創建成功」。
+        showToast("這個場次已經有人建好了,按「讀取記錄表」就能打開");
+      } else if (data.warning) {
+        showToast(`創建成功。${data.warning}`);
+      } else {
+        showToast("創建成功", "success");
+      }
+    } else if (res.status === 401) {
+      signInRejected(requestToken);
+      showToast(SIGN_IN_AGAIN, "error");
     } else {
       const data = await res.json().catch(() => ({}));
       showToast(data.error || "建立時發生錯誤，請稍後再試", "error");
@@ -547,7 +610,7 @@ const BUSINESS_COLORS_ONIWARA_OUT = {
 const PANEL_SLUGS = ["oniwara", "mike", "kinugawa", "kouno", "ph003"];
 
 // 在每個長條正上方顯示當前數值(純白色文字)
-Chart.register(ChartDataLabels);
+if (canDrawCharts) Chart.register(ChartDataLabels);
 
 const page1El = document.querySelector(".page1");
 const page2El = document.getElementById("page2");
@@ -660,9 +723,24 @@ function getIconPath(slug, mikeOut, kounoSingle) {
   }
 }
 
-function renderPanel(slug, entry, type, oniwaraOut, mikeOut, kounoSingle) {
+// 清空一位角色的那一格:圖表、圖示與數字
+function clearPanel(panel, slug) {
+  panel.querySelector(".chart-panel__org-name").textContent = "-";
+  panel.querySelector(".chart-panel__icon").style.backgroundImage = "";
+  if (chartInstances[slug]) {
+    chartInstances[slug].destroy();
+    delete chartInstances[slug];
+  }
+  panel.querySelectorAll(".chart-panel__number-label, .chart-panel__number-value").forEach((el) => {
+    el.textContent = "";
+  });
+}
+
+function renderPanel(slug, entry, oniwaraOut, mikeOut, kounoSingle) {
   const panel = document.querySelector(`.chart-panel[data-slug="${slug}"]`);
-  if (!panel || !entry) return;
+  // 試算表裡找不到這個角色(名字被改掉或少一列)時要清空,不能留著上一個回合的圖表與數字
+  clearPanel(panel, slug);
+  if (!entry) return;
 
   panel.querySelector(".chart-panel__org-name").textContent = entry.organization || "-";
 
@@ -682,9 +760,6 @@ function renderPanel(slug, entry, type, oniwaraOut, mikeOut, kounoSingle) {
   const chartBorderWidths = chartColors.map((color) => (color === "#2b2b2b" ? 1 : 0));
 
   const canvas = panel.querySelector("canvas");
-  if (chartInstances[slug]) {
-    chartInstances[slug].destroy();
-  }
   chartInstances[slug] = new Chart(canvas, {
     type: "bar",
     data: {
@@ -702,12 +777,18 @@ function renderPanel(slug, entry, type, oniwaraOut, mikeOut, kounoSingle) {
       responsive: true,
       maintainAspectRatio: false,
       animation: false,
+      // 數值寫在長條的上面:圖的上緣留一行字的高度,等級 25 的才不會被切掉。
+      // 超過 25 的長條只畫到頂,clamp 讓數值跟著留在頂端,不會跑到圖外面。
+      layout: { padding: { top: 24 } },
       plugins: {
         legend: { display: false },
         datalabels: {
           color: "#fff",
           anchor: "end",
           align: "top",
+          clamp: true,
+          offset: 2,
+          padding: { top: 0, bottom: 0 },
           font: { weight: "bold", size: 16 },
         },
       },
@@ -727,9 +808,10 @@ function renderPanel(slug, entry, type, oniwaraOut, mikeOut, kounoSingle) {
   });
 
   const numberEls = panel.querySelectorAll(".chart-panel__number");
+  // 是當下的數字還是預期的,看內容有哪些欄位,不看回合的 type:最終結算的 type 是 Report,內容跟財報一樣。
   // money:true 的欄位代表遊戲裡的「百萬」單位,顯示時數字後面要加 M
   const numberFields =
-    type === "Morning"
+    entry.owned_money !== undefined
       ? [
           { label: "", key: null, money: false },
           { label: "持有金錢", key: "owned_money", money: true },
@@ -768,7 +850,7 @@ function evaluateWarning(legal, illegal, brokenTarget) {
 
 function renderRoundData(data) {
   PANEL_SLUGS.forEach((slug) => {
-    renderPanel(slug, data.business_level[slug], data.type, data.oniwara_out, data.mike_out, data.kouno_single);
+    renderPanel(slug, data.business_level[slug], data.oniwara_out, data.mike_out, data.kouno_single);
   });
 
   legalBusinessValueEl.textContent = data.legal_business;
@@ -797,14 +879,14 @@ function renderRoundData(data) {
 }
 
 async function loadRound(day, type) {
-  const url =
-    `${API_BASE}/round?day=${encodeURIComponent(day)}&type=${encodeURIComponent(type)}` +
+  const path =
+    `/round?day=${encodeURIComponent(day)}&type=${encodeURIComponent(type)}` +
     `&spreadsheet_id=${encodeURIComponent(currentSpreadsheetId)}`;
 
   const requestToken = currentIdToken;
   let res;
   try {
-    res = await fetch(url, { headers: authHeaders() });
+    res = await fetchApi(path);
   } catch (err) {
     // fetch() 本身失敗時(連線逾時、CORS 被擋、離線等),err.message 是瀏覽器自己
     // 產生的英文文字(例如 "Failed to fetch"),不能直接顯示給使用者,一律換成
@@ -816,11 +898,9 @@ async function loadRound(day, type) {
   if (res.status === 401) {
     // token 失效(例如靜默續期沒成功、過了 1 小時),或帳號被移出白名單。
     // 在遊戲畫面上登出,登入列會跟著出現,讓使用者可以原地重新登入。
-    // 等回應期間如果已經換了新 token,這個 401 是舊 token 的,不要把新登入踢掉。
-    if (currentIdToken === requestToken) {
-      showSignedOutUI();
-    }
-    throw new Error("登入已失效,請從右上角重新登入後再讀取");
+    // 已經畫出來的那個回合留著:玩家正在看,不要因為主持人要重新登入就清掉。
+    signInRejected(requestToken);
+    throw new Error(SIGN_IN_AGAIN);
   }
 
   if (!res.ok) {

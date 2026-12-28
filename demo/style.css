@@ -144,6 +144,17 @@ body {
   letter-spacing: 0.05em;
 }
 
+/* 登入或圖表的程式載不進來時的說明 */
+.load-failed {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--error-red);
+  border-radius: 8px;
+  color: var(--error-red);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
 .field-group {
   display: flex;
   flex-direction: column;
@@ -723,15 +734,17 @@ select option {
   border: 1px solid var(--panel-border);
   color: var(--text-primary);
   padding: 12px 22px;
-  border-radius: 999px;
+  border-radius: 24px;
   font-size: 0.9rem;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.25s ease, transform 0.25s ease;
-  white-space: nowrap;
-  max-width: calc(100vw - 48px);
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* 說明可能很長(例如寫出是哪一個分頁的哪一格),放不下就換行,不能切掉。 */
+  width: max-content;
+  max-width: min(680px, calc(100vw - 48px));
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  text-align: center;
 }
 
 .toast.visible {
@@ -758,14 +771,15 @@ select option {
   align-items: center;
   justify-content: center;
   opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease;
+  /* 只變透明的話,鍵盤還是按得到裡面的按鈕 */
+  visibility: hidden;
+  transition: opacity 0.2s ease, visibility 0.2s;
   padding: 20px;
 }
 
 .dialog-overlay.visible {
   opacity: 1;
-  pointer-events: auto;
+  visibility: visible;
 }
 
 .dialog-box {
