@@ -42,6 +42,7 @@
 <main class="page1">
   <div class="panel">
     <h1 class="title">Fireless War</h1>
+    <p class="load-failed" id="load-failed" role="alert" hidden></p>
     <p class="demo-intro-text">
       Sign in with any Google account below, then pick a date/time to load or create
       your own private copy of the sample data — no whitelist, no setup.
@@ -71,15 +72,15 @@
     <section class="field-group manual-datetime">
       <span class="field-label">Date/Time</span>
       <div class="manual-datetime__row">
-        <input type="number" id="field-year" class="dt-input dt-input--year" placeholder="YYYY" min="1970" max="9999" inputmode="numeric">
+        <input type="number" id="field-year" aria-label="Year" class="dt-input dt-input--year" placeholder="YYYY" min="1970" max="9999" inputmode="numeric">
         <span class="dt-unit">Y</span>
-        <input type="number" id="field-month" class="dt-input dt-input--short" placeholder="MM" min="1" max="12" inputmode="numeric">
+        <input type="number" id="field-month" aria-label="Month" class="dt-input dt-input--short" placeholder="MM" min="1" max="12" inputmode="numeric">
         <span class="dt-unit">M</span>
-        <input type="number" id="field-day" class="dt-input dt-input--short" placeholder="DD" min="1" max="31" inputmode="numeric">
+        <input type="number" id="field-day" aria-label="Day" class="dt-input dt-input--short" placeholder="DD" min="1" max="31" inputmode="numeric">
         <span class="dt-unit">D</span>
-        <input type="number" id="field-hour" class="dt-input dt-input--short" placeholder="hh" min="0" max="23" inputmode="numeric">
+        <input type="number" id="field-hour" aria-label="Hour" class="dt-input dt-input--short" placeholder="hh" min="0" max="23" inputmode="numeric">
         <span class="dt-unit">h</span>
-        <input type="number" id="field-minute" class="dt-input dt-input--short" placeholder="mm" min="0" max="59" inputmode="numeric">
+        <input type="number" id="field-minute" aria-label="Minute" class="dt-input dt-input--short" placeholder="mm" min="0" max="59" inputmode="numeric">
         <span class="dt-unit">m</span>
       </div>
     </section>
@@ -125,11 +126,11 @@
 
     <section class="common-data-panel" style="grid-area: common;">
       <div class="common-data-panel__row">
-        <span class="common-data-panel__label">Some Businesse Value 1</span>
+        <span class="common-data-panel__label">Some Business Value 1</span>
         <span class="common-data-panel__value" id="legal-business-value">-</span>
       </div>
       <div class="common-data-panel__row">
-        <span class="common-data-panel__label">Some Businesse Value 2</span>
+        <span class="common-data-panel__label">Some Business Value 2</span>
         <span class="common-data-panel__value" id="illegal-business-value">-</span>
       </div>
       <div class="common-data-panel__row" id="hot-business-row" hidden>
